@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error The static ES module runs directly in the game; the app has allowJs disabled.
-import { MISSIONS, act, balanced, blitz, coolant, createState, generate, mission, panels, replay, solution, solve, step } from '../public/games/fusebox/circuit.js';
+import { MISSIONS, act, balanced, blitz, coolant, createState, generate, mission, panels, replay, solution, solve, step } from '../circuit.js';
 
 type Route = { from: string; to: string; current: number; active: boolean; diode?: boolean };
 type Order = { number: number; seconds: number; demand: number[]; snips: number };

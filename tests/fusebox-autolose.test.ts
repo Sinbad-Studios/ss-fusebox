@@ -1,11 +1,11 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error The static ES module runs directly in the game; the app has allowJs disabled.
-import { HZ, MISSIONS, act, createState, deadlock, generate, mission, panels, rescue, snapshot, solution, step, winnable } from '../public/games/fusebox/circuit.js';
+import { HZ, MISSIONS, act, createState, deadlock, generate, mission, panels, rescue, snapshot, solution, step, winnable } from '../circuit.js';
 // @ts-expect-error The static ES module runs directly in the game; the app has allowJs disabled.
-import { LOAD_TIMEOUT, MockAds } from '../public/games/fusebox/ads.js';
+import { LOAD_TIMEOUT, MockAds } from '../ads.js';
 // @ts-expect-error The static ES module runs directly in the game; the app has allowJs disabled.
-import { DUCKED, cue } from '../public/games/fusebox/music.js';
+import { DUCKED, cue } from '../music.js';
 
 type Line = { kind: string };
 type Board = { title: string; seconds: number; snips: number; lines: Line[]; below?: Board };

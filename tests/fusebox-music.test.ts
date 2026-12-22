@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // @ts-expect-error The static ES module runs directly in the game; the app has allowJs disabled.
-import { CREDITS, DUCKED, FADE_IN, FADE_OUT, LICENSE, Music, TRACKS, cue } from '../public/games/fusebox/music.js';
+import { CREDITS, DUCKED, FADE_IN, FADE_OUT, LICENSE, Music, TRACKS, cue } from '../music.js';
 
 type Ramp = [string, number, number];
 type Credit = { lines: string[] };
