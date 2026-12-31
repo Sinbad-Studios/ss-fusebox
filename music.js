@@ -13,11 +13,11 @@ export const CREDITS = Object.values(TRACKS).map(t => ({
 export const FADE_OUT = .5, FADE_IN = .7, DUCK_TIME = .3, DUCKED = .22, DEFAULT_VOLUME = .7;
 
 // Game mode → [channel, level]. Boards play at full level; a paused board,
-// the coolant ad and the result sheet (grid online or blackout) duck it.
+// the coolant ad, the tutorial and the result sheet (grid online or blackout) duck it.
 export function cue(mode, paused = false) {
   if (mode === 'menu') return ['menu', 1];
   if (mode === 'opening' || mode === 'active') return ['game', paused ? DUCKED : 1];
-  if (['advert', 'won', 'blackout', 'failing'].includes(mode)) return ['game', DUCKED];
+  if (['advert', 'won', 'blackout', 'failing', 'tutorial'].includes(mode)) return ['game', DUCKED];
   return [null, 0];
 }
 

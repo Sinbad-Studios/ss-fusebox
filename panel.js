@@ -228,6 +228,20 @@ export class Panel {
     return this.spots.find(a => a.kind === 'snip' && !this.s.cut[a.row] && Math.abs(a.y - p.y) <= 22 &&
       p.x > this.bus + 6 && p.x < this.w * (this.s.board.lines[a.row].kind === 'bank' ? .38 : .62));
   }
+  // The box around part of the board, for the tutorial spotlight.
+  area({ bus, districts, rows, pins, spot, all }) {
+    const box = (l, t, r, b) => ({ x: l, y: t, w: r - l, h: b - t });
+    const { ys, w } = this, first = ys[0], last = ys.at(-1);
+    if (all) return box(6, Math.min(first - 44, this.loads[0] - 42), w - 6, Math.max(last + 34, this.loads.at(-1) + 42));
+    if (bus) return box(this.bus - 32, first - 44, this.bus + 30, (ys[1] ?? last) + 22);
+    if (districts) return box(this.end - 6, this.loads[0] - 42, w - 6, this.loads.at(-1) + 42);
+    if (spot) {
+      const p = this.spots.find(a => a.row === spot[0] && a.kind === spot[1]);
+      return box(p.x - 34, p.y - 34, p.x + 34, p.y + 34);
+    }
+    if (rows) return box(this.bus - 30, ys[rows[0]] - 34, pins ? w * .56 : w * .66, ys[rows.at(-1)] + 34);
+    return null;
+  }
   spot(i, side) { return this.spots.find(p => p.row === i && (!side || p.side === side)); }
   spark(row, count = 18) {
     const x = this.spot(row)?.x || this.w * .35, y = this.ys[row];
@@ -320,7 +334,7 @@ export class Panel {
       port(g, p, s.jumps.some(j => j[p.side] === p.row), drag && distance(drag.at, p) < 23);
     }
     if (coach) {
-      const marks = this.spots.filter(a => a.kind === ['snip', 'flip', 'pin'][coach - 1]);
+      const marks = this.spots.filter(a => a.kind === ['snip', 'flip', 'pin', 'vent'][coach - 1]);
       for (const p of marks) {
         g.save(); g.setLineDash([5, 4]); g.lineDashOffset = t * 17;
         dial(g, p.x, p.y, 29 + 2 * Math.sin(t * 5), 1, gold, 2); g.restore();
