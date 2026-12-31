@@ -4,15 +4,17 @@ import { Panel } from './panel.js';
 import { Effects } from './effects.js';
 import { CREDITS, DEFAULT_VOLUME, Music, cue } from './music.js';
 import { AD_SECONDS, FILL_MODES, MockAds } from './ads.js';
+import { FRAMES, LESSONS, allowed, isTarget, openFrame, placeCard, ventFrame } from './tutorial.js';
 
 const key = 'fusebox.v1';
-const fresh = () => ({ credits: 0, next: 1, tips: true, muted: false, music: DEFAULT_VOLUME, daily: {}, upgrades: {} });
+const fresh = () => ({ credits: 0, next: 1, tips: true, tutorialCompleted: false, muted: false, music: DEFAULT_VOLUME, daily: {}, upgrades: {} });
 function load() {
   try {
     const saved = JSON.parse(localStorage.getItem(key));
     if (Number.isSafeInteger(saved?.next) && saved.next >= 1 && Number.isFinite(saved.credits)) {
       const music = Number.isFinite(saved.music) ? Math.min(1, Math.max(0, saved.music)) : DEFAULT_VOLUME;
-      return { ...fresh(), ...saved, music };
+      // Players from before the tutorial who cleared a mission don't need it.
+      return { ...fresh(), tutorialCompleted: saved.next > 1, ...saved, music };
     }
   } catch { /* Private storage can be unavailable. */ }
   return fresh();
@@ -43,6 +45,8 @@ let time = 0, last, acc = 0, frame, countdown = 0;
 // ads: the rewarded-ad provider. ad: the ad on screen. rescueFrom: the board
 // just before the loss, for the second chance.
 let ads, ad = null, rescueFrom = null;
+// lesson: the tutorial card on screen, { i, frame, done, nudge }, or null.
+let lesson = null;
 const FAIL_DELAY = 800; // ms of blackout feedback before the Retry sheet
 
 // Music follows the game mode: the menu track on the main menu, the board
@@ -64,6 +68,7 @@ function resume() {
   soundtrack();
 }
 function home() {
+  endLesson();
   mode = 'menu';
   run = s = null; fx.load(0);
   $('game').hidden = true; $('menu').hidden = false; sheet.close();
@@ -75,7 +80,7 @@ function home() {
       <small class="city">${board.chapter}</small>
       ${btn('play', `${icon('play', 27)}<span>Mission ${pad(profile.next)}<b>${board.title}</b></span>${icon('next', 24)}`, 'start')}
       ${btn('daily', `${icon('daily', 30)}<span>Daily Blitz<b>3 boards · 90 seconds</b></span><span class="best">${icon('trophy', 17)}${profile.daily[localDay()] || 0}</span>`, 'blitz')}
-      <div class="split">${btn('levels', `${icon('levels', 20)} Missions`)}${btn('kit', `${icon('toolkit', 21)} Toolkit`)}</div>
+      <div class="split three">${btn('levels', `${icon('levels', 20)} Missions`)}${btn('kit', `${icon('toolkit', 21)} Toolkit`)}${btn('tutorial', `${icon('info', 20)} Tutorial`)}</div>
       ${btn('credits', 'Music: Kevin MacLeod (incompetech.com)', 'text credit')}
     </div>`;
   soundtrack();
@@ -88,7 +93,7 @@ function settings() {
     <label class="volume"><span>Music volume<output id="music-level">${Math.round(profile.music * 100)}%</output></span>
       <input type="range" id="music" min="0" max="100" step="5" value="${Math.round(profile.music * 100)}"${profile.muted ? ' disabled' : ''}></label>
     ${paused ? btn('restart', `${icon('retry')} Restart ${run.daily ? 'Blitz' : 'mission'}`) + btn('home', `${icon('home')} Main menu`) :
-      btn('tips', `Coach marks ${profile.tips ? 'on' : 'off'}`)}
+      btn('tutorial', `${icon('play')} Replay tutorial`) + btn('tips', `Coach marks ${profile.tips ? 'on' : 'off'}`)}
     ${btn('credits', `${icon('info')} Music credits`)}
     <div class="line"><span class="quiet">Saves on this device</span>${btn('debug', 'Debug', 'text')}</div>`);
 }
@@ -149,11 +154,92 @@ function answer() {
     ${btn(moves ? 'resume' : 'restart', moves ? 'Resume practice' : 'Restart', 'primary')}`, 'resume', 'Practice · no progress');
 }
 
+// Guided tutorial. Every card rebuilds its own board, so Back is always safe
+// and nothing here is timed, scored or reported.
+function tutorial(i = 0) {
+  const frame = FRAMES[i];
+  if (sheet.open) sheet.close();
+  cancelGesture();
+  ad = null; rescueFrom = null; coach = 0; hint = ''; message = null; last = null;
+  lesson = { i, frame, done: false, nudge: '' };
+  run = { number: 0, trial: true, daily: false, index: 0, boards: [], sprayed: false, rescue: false };
+  s = openFrame(i);
+  mode = 'tutorial';
+  $('menu').hidden = true; $('game').hidden = false;
+  for (const id of ['hud', 'hint', 'tools']) $(id).inert = true;
+  $('hud').innerHTML = `${tool('settings', 'pause', 'Pause')}<div class="name"><small id="context">Training</small><strong>Clock paused</strong></div><time id="clock"></time>${sound()}`;
+  panel.reset(s); controls(); toolbar(); update(); soundtrack();
+  fx.load(s.flow.total);
+  $('coach').hidden = false;
+  card();
+}
+function card() {
+  const { i, frame: f, done, nudge } = lesson, waiting = (f.do || f.hold) && !done;
+  const next = f.last ? btn('lesson-end', `Start mission ${pad(profile.next)} ${icon('next')}`, 'primary')
+    : btn('lesson-next', waiting ? f.verb || 'Watch…' : `Next ${icon('next')}`, 'primary', waiting);
+  $('coach-card').innerHTML = `<div class="line"><h3>${done ? icon('check') : `<small>${f.lesson}/${LESSONS}</small>`}${f.title}</h3>${f.last ? '' : btn('lesson-skip', 'Skip tutorial', 'text')}</div><p>${done ? f.done : f.text}</p>${nudge && !done ? `<p class="nudge">${nudge}</p>` : ''}
+    <div class="coach-row">${i ? btn('lesson-back', `${icon('back')} Back`) : ''}${next}</div>`;
+  spotlight();
+}
+function spotlight() {
+  if (!lesson || !panel.w) return;
+  const at = lesson.done && lesson.frame.do ? { all: true } : lesson.frame.at, room = $('game').getBoundingClientRect();
+  let hole = null;
+  if (at.el) {
+    const r = $(at.el).getBoundingClientRect();
+    hole = { x: r.left - room.left - 4, y: r.top - room.top - 6, w: r.width + 8, h: r.height + 12 };
+  } else if (hole = panel.area(at)) {
+    const r = field.getBoundingClientRect();
+    hole.x += r.left - room.left; hole.y += r.top - room.top;
+  }
+  const ring = $('coach-hole');
+  ring.classList.toggle('none', !hole);
+  Object.assign(ring.style, hole ? { left: `${hole.x}px`, top: `${hole.y}px`, width: `${hole.w}px`, height: `${hole.h}px` }
+    : { left: '50%', top: '50%', width: '0', height: '0' });
+  const box = $('coach-card');
+  box.style.top = `${placeCard(hole, box.offsetHeight, room.height)}px`;
+}
+function taught() {
+  if (!lesson || lesson.done) return;
+  cancelGesture();
+  lesson.done = true;
+  controls(); toolbar(); update(); card();
+  fx.load(s.flow.total);
+}
+function endLesson() {
+  if (!lesson) return;
+  lesson = null;
+  $('coach').hidden = true;
+  for (const id of ['hud', 'hint', 'tools']) $(id).inert = false;
+}
+function finishTutorial(play) {
+  endLesson();
+  profile.tutorialCompleted = true; save();
+  if (play) start(profile.next); else home();
+}
+// The tutorial's clock: only the taught vent and the final hold move.
+function animateLesson(dt) {
+  time += dt;
+  const { frame: f, done } = lesson;
+  if (!done && hand?.kind === 'vent') {
+    hand.age += dt;
+    if (hand.age >= .13) s.vent = hand.row;
+  }
+  if (!done && s.vent >= 0 && ventFrame(s, s.vent, dt)) { fx.play('flip'); taught(); }
+  if (f.hold && !done) {
+    s.hold = Math.min(HOLD, s.hold + dt * HZ);
+    update();
+    if (s.hold >= HOLD) taught();
+  }
+  if (lesson) panel.render(time, Math.min(.1, dt), { drag: hand, coach: lesson.done ? 0 : f.coach, intro: 0 });
+}
+
 // Retry also lands here: a new run rebuilds every board from its definition
 // (no cuts, flips or leads; full snips, banks and clock; zero heat, stress
 // and overload; currents re-solved).
 function start(number, trial = false, daily = false) {
   const date = localDay();
+  endLesson();
   ad = null; rescueFrom = null;
   run = { number, trial, daily, date, index: 0, boards: daily ? blitz(date) : panels(number), sprayed: false };
   if (!trial && !daily) report(number);
@@ -183,7 +269,7 @@ function enter(ticks) {
 function controls() {
   if (!s) return;
   const names = { flip: 'Switch', snip: 'Snip', pin: 'Pin', vent: 'Vent' };
-  $('pads').innerHTML = panel.spots.map((p, i) => `<button data-pad="${i}" aria-label="${names[p.kind]} ${p.side || ''} row ${p.row + 1}" ${s.cut[p.row] ? 'disabled' : ''} style="left:${p.x}px;top:${p.y}px"></button>`).join('');
+  $('pads').innerHTML = panel.spots.map((p, i) => `<button data-pad="${i}" aria-label="${names[p.kind]} ${p.side || ''} row ${p.row + 1}" ${s.cut[p.row] || lesson && (lesson.done || !isTarget(lesson.frame, p)) ? 'disabled' : ''} style="left:${p.x}px;top:${p.y}px"></button>`).join('');
 }
 function toolbar() {
   $('tools').innerHTML = `<div>${icon('cut')}<span><small>Snips</small>${s.snips}</span></div>
@@ -191,7 +277,10 @@ function toolbar() {
     ${run.daily ? `<div>${icon('daily')}<span><small>Blitz</small>${run.index + 1}/3</span></div>` :
     btn('cool', `${icon('snow')}<span>${run.sprayed ? 'Used' : 'Coolant'}<small>${run.sprayed ? 'Spray' : '+15s · mock ad'}</small></span>`, 'cool', run.sprayed)}`;
 }
-function notify(text) { message = { text, until: time + 2 }; update(); }
+function notify(text) {
+  if (lesson) { lesson.nudge = text; if (!lesson.done) card(); return; }
+  message = { text, until: time + 2 }; update();
+}
 function update() {
   $('clock').textContent = clock(s.remaining);
   $('clock').classList.toggle('urgent', s.remaining <= 100);
@@ -326,7 +415,12 @@ function command(action) {
       break;
     case 'tips': profile.tips = !profile.tips; save(); settings(); break;
     case 'skip': profile.tips = false; coach = 0; save(); update(); break;
-    case 'play': start(profile.next); break;
+    case 'play': if (profile.tutorialCompleted) start(profile.next); else tutorial(); break;
+    case 'tutorial': if (mode === 'menu') tutorial(); break;
+    case 'lesson-next': if (lesson) tutorial(Math.min(lesson.i + 1, FRAMES.length - 1)); break;
+    case 'lesson-back': if (lesson) tutorial(Math.max(lesson.i - 1, 0)); break;
+    case 'lesson-skip': finishTutorial(false); break;
+    case 'lesson-end': finishTutorial(true); break;
     case 'daily': start(1, false, true); break;
     case 'levels': levels(); break;
     case 'page': levels(+value); break;
@@ -379,6 +473,16 @@ function command(action) {
 }
 
 function move(m) {
+  if (lesson) {
+    if (lesson.done || !allowed(lesson.frame, m)) return;
+    if (m.kind === 'vent') { s.vent = m.row; return; }
+    if (!act(s, m)) return;
+    s.events.length = 0;
+    fx.play(m.kind);
+    if (m.kind === 'snip') panel.spark(m.row);
+    if (m.kind === 'flip') panel.anim[m.row] = .05;
+    return taught();
+  }
   const before = snapshot(s);
   if (!act(s, m)) {
     if (m.kind === 'snip') notify('No snips left. Pause to retry.');
@@ -417,11 +521,13 @@ function cancelGesture() {
   if (s) s.vent = -1;
   hand = selectedPin = keyboardVent = null;
 }
+// The board takes input in play, and in the tutorial only on the lit control.
+const open = p => mode === 'active' || Boolean(lesson && !lesson.done && p && isTarget(lesson.frame, p));
 function pointers() {
   field.addEventListener('pointerdown', e => {
-    if (mode !== 'active' || hand || e.button !== 0 || sheet.open) return;
-    const at = point(e), p = panel.hit(at);
-    if (!p) return;
+    if (hand || e.button !== 0 || sheet.open) return;
+    const at = point(e), p = (mode === 'active' || lesson) && panel.hit(at);
+    if (!p || !open(p)) return;
     e.preventDefault();
     field.setPointerCapture(e.pointerId);
     hand = { ...p, id: e.pointerId, at, start: at, age: 0, moved: false };
@@ -445,14 +551,15 @@ function pointers() {
     if (hand?.id === e.pointerId) cancelGesture();
   });
   field.addEventListener('keydown', e => {
-    if (mode !== 'active' || !['Enter', ' '].includes(e.key) || e.repeat) return;
+    if (!['Enter', ' '].includes(e.key) || e.repeat) return;
     const p = panel.spots[e.target.dataset.pad];
+    if (!open(p)) return;
     if (p?.kind === 'vent') { e.preventDefault(); keyboardVent = p; move(p); }
   });
   field.addEventListener('keyup', () => { if (keyboardVent) cancelGesture(); });
   field.addEventListener('click', e => {
     const p = panel.spots[e.target.dataset.pad];
-    if (mode === 'active' && !e.detail && p && p.kind !== 'vent') tap(p, true);
+    if (open(p) && !e.detail && p && p.kind !== 'vent') tap(p, true);
   });
 }
 
@@ -469,6 +576,7 @@ function animate(now) {
     }
     return;
   }
+  if (lesson) { animateLesson(Math.min(dt, .1)); return; }
   if (sheet.open || !s || !['opening', 'active'].includes(mode)) return;
   time += dt;
   if (mode === 'opening') {
@@ -499,6 +607,8 @@ export function mount(progress) {
   music = new Music({ muted: profile.muted, volume: profile.music,
     onChange: now => { $('cabinet').dataset.music = now ? `${now.channel}${now.level < 1 ? ' ducked' : ''}` : 'off'; } });
   home(); pointers();
+  // First visit: straight into the tutorial. Returning players get the menu.
+  if (!profile.tutorialCompleted) tutorial();
   // Browsers only start audio from a gesture; the first tap or key unlocks both.
   const unlock = () => { fx.unlock(); music.unlock(); };
   document.addEventListener('pointerdown', unlock, true);
@@ -515,7 +625,7 @@ export function mount(progress) {
     if (b && !b.disabled) command(b.dataset.do);
   });
   sheet.addEventListener('cancel', e => { e.preventDefault(); if (sheet.dataset.back) command(sheet.dataset.back); });
-  new ResizeObserver(() => { if (s && field.clientWidth) { cancelGesture(); panel.resize(); controls(); } }).observe(field);
+  new ResizeObserver(() => { if (s && field.clientWidth) { cancelGesture(); panel.resize(); controls(); spotlight(); } }).observe(field);
   document.addEventListener('visibilitychange', () => {
     cancelAnimationFrame(frame); last = null; cancelGesture(); fx.load(0); music.hide(document.hidden);
     document.body.classList.toggle('hidden-tab', document.hidden);

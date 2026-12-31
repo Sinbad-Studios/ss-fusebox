@@ -445,6 +445,17 @@ for (const [number, tray] of lowerTrays) {
   top.lesson = 'Two layers share the clock. Balance this panel to reveal its relay tray.';
 }
 
+// Boards for the guided tutorial. They are never scored or timed.
+export const TRAINING = {
+  read: order('Training', 45, 1, [wire(A, 3), coil(B, 4), wire(A, 7)], 'x1'),
+  snip: order('Training', 45, 1, [wire(A, 6), coil(A, 4)], 'x1'),
+  red: order('Training', 45, 1, [red(A, 4), wire(A, 6), coil(B, 5)], 'x2'),
+  jump: order('Training', 45, 0, [coil(A, 5), pin(B, 4)], 'j22'),
+  flip: order('Training', 45, 0, [coil(A, 5), flip(A, B, 6)], 's2'),
+  parts: order('Training', 45, 1, [gate(A, 4, 1), bank(A, 6), coil(B, 5)], 'x2'),
+  vent: order('Training', 45, 1, [bank(A, 6), coil(A, 4)], 'x1'),
+};
+
 export function seedOf(text) {
   let h = 2166136261;
   for (const ch of String(text)) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
